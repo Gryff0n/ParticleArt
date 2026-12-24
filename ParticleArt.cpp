@@ -79,15 +79,21 @@ void UpdateParticles(Vector2 mousePos, float deltaTime) {
 	const float damping = powf(0.99f, frames);
 	const float radius = (float)MOUSE_INFLUENCE_RADIUS;
 
+	// clic gauche : attire, clic droit : repousse, rien : neutre
+	float mouseSign = 0.0f;
+	if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))  mouseSign += 1.0f;
+	if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) mouseSign -= 1.0f;
+
+
 	// Update particles in parallel using std::for_each with execution policy
 	for_each(execution::par, particles.begin(), particles.end(), [=](Particle& p) {
 
 		//Mouse Influence
 		Vector2 direction = Vector2Subtract(mousePos, p.pos);
 		float d2 = Vector2LengthSqr(direction);
-		if (d2 < radius * radius) {
+		if (mouseSign != 0.0f && d2 < radius * radius) {
 			float strength = 1.0f - sqrtf(d2) / radius;
-			Vector2 force = Vector2Scale(Vector2Normalize(direction), strength * 0.5f * frames);
+			Vector2 force = Vector2Scale(Vector2Normalize(direction), strength * 0.5f * frames * mouseSign);
 			p.vel = Vector2Add(p.vel, force);
 		}
 
