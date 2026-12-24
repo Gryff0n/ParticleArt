@@ -1,171 +1,128 @@
-﻿#include "ParticleArt.h"
+﻿// ParticleArt: GPU particles with raylib and OpenGL 4.3 compute shaders.
+
 #include "raylib.h"
-#include "raymath.h"
+#include "rlgl.h"
+#include "Shaders.h"
 #include <vector>
 #include <cmath>
-#include "rlgl.h"
-#include <algorithm>
-#include <execution>
 
-using namespace std;
-
-
-/**
- * @brief Represents a particle with position, velocity, and color.
- */
-struct Particle {
+// Must match the Particle struct in the shaders (std430 layout).
+struct GpuParticle {
     Vector2 pos;
     Vector2 vel;
-	Color color;
+    Vector4 color;  // 0..1
 };
+static_assert(sizeof(GpuParticle) == 32, "layout incompatible with shader");
 
-const int PCOUNT = 100000;		// particles to create
-const int VRANGE = 2;	// range for random velocities
-const int TARGET_FPS = 1000;	// target frames per second
-const float REFERENCE_FPS = 60.0f;  // base des réglages de vitesse
-int WINDOW_WIDTH = 0;
-int WINDOW_HEIGHT = 0;
-int MOUSE_INFLUENCE_RADIUS = 500;	// radius of mouse influence
-// window height
-vector<Particle> particles;			// vector to hold all particles
+constexpr int PARTICLE_COUNT = 1000000;
+constexpr int TARGET_FPS = 1000;
+constexpr float REFERENCE_FPS = 60.0f;        // speeds are tuned for 60 FPS
+constexpr float MOUSE_INFLUENCE_RADIUS = 500.0f;
+constexpr float VELOCITY_RANGE = 2.0f;
 
-
-/**
-*@brief Generates a random float between the specified minimum and maximum values.
-*
-* @param min The minimum value.
-* @param max The maximum value.
-* @return A random float between min and max.
-*/
+/** @brief Returns a random float between min and max. */
 float RandomFloat(float min, float max) {
-    float t = GetRandomValue(0, 10000) / 10000.0f;  // entre 0 et 1
+    float t = GetRandomValue(0, 10000) / 10000.0f;
     return min + t * (max - min);
 }
 
-/**
- * @brief Generates a random color between blue and violet using HSV color space.
- *
- * @return A random Color object.
- */
-Color RandomColor() {
-	return ColorFromHSV(RandomFloat(180, 300), 0.8f, 1.0f);
+/** @brief Creates particles with random positions, velocities and blue to violet colors. */
+std::vector<GpuParticle> CreateParticles(Vector2 screen) {
+    std::vector<GpuParticle> particles(PARTICLE_COUNT);
+    for (GpuParticle& p : particles) {
+        p.pos = { RandomFloat(0, screen.x), RandomFloat(0, screen.y) };
+        p.vel = { RandomFloat(-VELOCITY_RANGE, VELOCITY_RANGE),
+                  RandomFloat(-VELOCITY_RANGE, VELOCITY_RANGE) };
+        p.color = ColorNormalize(ColorFromHSV(RandomFloat(180, 300), 0.8f, 1.0f));
+    }
+    return particles;
 }
-
-/**
- * @brief Initialises the particles with random positions, velocities, and colors.
- *
- * @param particles The vector of particles to initialize.
- * @param particleCount The number of particles to create.
- * @param baseVelocityRange The range for the random velocities of the particles.
- */
-void initParticles() {
-	for (int i = 0; i < PCOUNT; i++) {
-		Particle p;
-		p.pos = { RandomFloat(0, WINDOW_WIDTH), RandomFloat(0, WINDOW_HEIGHT) };
-		p.vel = { RandomFloat(-VRANGE, VRANGE), RandomFloat(-VRANGE, VRANGE) };
-		p.color = RandomColor();
-		particles.push_back(p);
-	}
-}
-
-/**
- * @brief Updates the positions of the particles, checks for collisions with the window edges. Only does logic, no drawing.
- * @param mousePos The current position of the mouse.
- * @param deltaTime The time elapsed since the last frame.
- */
-void UpdateParticles(Vector2 mousePos, float deltaTime) {
-
-	const float frames = deltaTime * REFERENCE_FPS;
-	const float damping = powf(0.99f, frames);
-	const float radius = (float)MOUSE_INFLUENCE_RADIUS;
-
-	// Update particles in parallel using std::for_each with execution policy
-	for_each(execution::par, particles.begin(), particles.end(), [=](Particle& p) {
-
-		//Mouse Influence
-		Vector2 direction = Vector2Subtract(mousePos, p.pos);
-		float d2 = Vector2LengthSqr(direction);
-		if (d2 < radius * radius) {
-			float strength = 1.0f - sqrtf(d2) / radius;
-			Vector2 force = Vector2Scale(Vector2Normalize(direction), strength * 0.5f * frames);
-			p.vel = Vector2Add(p.vel, force);
-		}
-
-		// brakes and clamping velocity
-		p.vel = Vector2ClampValue(Vector2Scale(p.vel, damping), 0.0f, 8.0f);
-		p.pos = Vector2Add(p.pos, Vector2Scale(p.vel, frames));
-
-		// Wrap around the screen edges
-		if (p.pos.x < 0) { p.pos.x = (float)WINDOW_WIDTH; }
-		if (p.pos.x > WINDOW_WIDTH) { p.pos.x = 0; }
-		if (p.pos.y < 0) { p.pos.y = (float)WINDOW_HEIGHT; }
-		if (p.pos.y > WINDOW_HEIGHT) { p.pos.y = 0; }
-	});
-}
-
-/**
- * @brief Draws the particles on the screen.
- *
- * @param trail The render texture to draw the particles on.
- * @param glow The texture used to create a glowing effect around each particle.
- */
-void DrawParticles(RenderTexture2D trail, Texture2D glow) {
-	BeginTextureMode(trail);
-	DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Fade(BLACK, 0.1f));
-	rlSetBlendFactors(RL_ONE, RL_ONE, RL_MAX);
-	BeginBlendMode(BLEND_CUSTOM);
-	for (const Particle& p : particles) {
-		DrawTextureV(glow, { p.pos.x - 8, p.pos.y - 8 }, p.color);
-	}
-	EndBlendMode();
-	EndTextureMode();
-
-	BeginDrawing();
-	ClearBackground(BLACK);
-	DrawTextureRec(trail.texture, { 0, 0, (float)WINDOW_WIDTH, -(float)WINDOW_HEIGHT }, { 0, 0 }, WHITE);
-
-	DrawFPS(10, 10); // Display FPS in the top-left corner
-	EndDrawing();
-}
-
 
 int main() {
-
-	//Window configuration
-	SetConfigFlags(FLAG_FULLSCREEN_MODE);
-	InitWindow(0, 0, "Particles");
-
-	WINDOW_WIDTH = GetScreenWidth();
-	WINDOW_HEIGHT = GetScreenHeight();
+    SetConfigFlags(FLAG_FULLSCREEN_MODE);
+    InitWindow(0, 0, "Particles");
     SetTargetFPS(TARGET_FPS);
 
-	//glow texture
-	Image img = GenImageGradientRadial(16, 16, 0.0f, Color{ 150, 150, 150, 255 }, BLACK);
-	ImageDrawCircle(&img, 8, 8, 2, WHITE);
+    const int width = GetScreenWidth();
+    const int height = GetScreenHeight();
+    const Vector2 screen = { (float)width, (float)height };
 
-	Texture2D glow = LoadTextureFromImage(img);
-	UnloadImage(img);
+    // Particles live on the GPU: the CPU copy is freed right after the upload
+    unsigned int ssbo = 0;
+    {
+        std::vector<GpuParticle> particles = CreateParticles(screen);
+        ssbo = rlLoadShaderBuffer((unsigned int)(particles.size() * sizeof(GpuParticle)),
+            particles.data(), RL_DYNAMIC_COPY);
+    }
 
-	//trail texture
-	RenderTexture2D trail = LoadRenderTexture(WINDOW_WIDTH, WINDOW_HEIGHT);
-	BeginTextureMode(trail);
-	ClearBackground(BLACK);
-	EndTextureMode();
+    // Physics shader
+    unsigned int computeShader = rlCompileShader(COMPUTE_CODE, RL_COMPUTE_SHADER);
+    unsigned int compute = rlLoadComputeShaderProgram(computeShader);
+    const int mouseLoc = rlGetLocationUniform(compute, "uMouse");
+    const int screenLoc = rlGetLocationUniform(compute, "uScreen");
+    const int framesLoc = rlGetLocationUniform(compute, "uFrames");
+    const int radiusLoc = rlGetLocationUniform(compute, "uRadius");
+    const int strengthLoc = rlGetLocationUniform(compute, "uStrength");
 
-	//particles initialization
-	initParticles();
+    // Drawing shader
+    Shader render = LoadShaderFromMemory(VERTEX_CODE, FRAGMENT_CODE);
+    const int renderScreenLoc = GetShaderLocation(render, "uScreen");
+    unsigned int vao = rlLoadVertexArray();  // empty: data comes from the SSBO
 
-	while (!WindowShouldClose()) {
+    // Texture that keeps the previous frames, for the trails
+    RenderTexture2D trail = LoadRenderTexture(width, height);
+    BeginTextureMode(trail);
+    ClearBackground(BLACK);
+    EndTextureMode();
 
-		Vector2 mousePos = GetMousePosition();
-		float deltaTime = GetFrameTime();
+    while (!WindowShouldClose()) {
+        const Vector2 mouse = GetMousePosition();
+        const float frames = GetFrameTime() * REFERENCE_FPS;
+        float strength = 0.0f;
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))  strength += 1.0f;
+        if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) strength -= 1.0f;
 
-		UpdateParticles(mousePos, deltaTime);
-		DrawParticles(trail, glow);
-	}
+        // Update positions
+        rlEnableShader(compute);
+        rlSetUniform(mouseLoc, &mouse, RL_SHADER_UNIFORM_VEC2, 1);
+        rlSetUniform(screenLoc, &screen, RL_SHADER_UNIFORM_VEC2, 1);
+        rlSetUniform(framesLoc, &frames, RL_SHADER_UNIFORM_FLOAT, 1);
+        rlSetUniform(radiusLoc, &MOUSE_INFLUENCE_RADIUS, RL_SHADER_UNIFORM_FLOAT, 1);
+        rlSetUniform(strengthLoc, &strength, RL_SHADER_UNIFORM_FLOAT, 1);
+        rlBindShaderBuffer(ssbo, 0);
+        rlComputeShaderDispatch((PARTICLE_COUNT + 255) / 256, 1, 1);
+        rlDisableShader();
 
-	//cleanup
-	UnloadTexture(glow);
-	UnloadRenderTexture(trail);
+        // Draw into the trail texture
+        BeginTextureMode(trail);
+        const float fade = 1.0f - powf(0.9f, frames);
+        DrawRectangle(0, 0, width, height, Fade(BLACK, fade));  // fade old frames
+        rlDrawRenderBatchActive();
+
+        rlSetBlendFactors(RL_ONE, RL_ONE, RL_MAX);  // keep the brightest color
+        BeginBlendMode(BLEND_CUSTOM);
+        rlEnableShader(render.id);
+        rlSetUniform(renderScreenLoc, &screen, RL_SHADER_UNIFORM_VEC2, 1);
+        rlBindShaderBuffer(ssbo, 0);
+        rlEnableVertexArray(vao);
+        rlDrawVertexArrayInstanced(0, 6, PARTICLE_COUNT);
+        rlDisableVertexArray();
+        rlDisableShader();
+        EndBlendMode();
+        EndTextureMode();
+
+        //Show the texture (negative height: render textures are flipped)
+        BeginDrawing();
+        ClearBackground(BLACK);
+        DrawTextureRec(trail.texture, { 0, 0, screen.x, -screen.y }, { 0, 0 }, WHITE);
+        DrawFPS(10, 10);
+        EndDrawing();
+    }
+
+    UnloadRenderTexture(trail);
+    rlUnloadVertexArray(vao);
+    UnloadShader(render);
+    rlUnloadShaderProgram(compute);
+    rlUnloadShaderBuffer(ssbo);
     CloseWindow();
 }
