@@ -1,7 +1,9 @@
 ﻿#include "ParticleArt.h"
 #include "raylib.h"
+#include "raymath.h"
 #include <vector>
-
+#include <cmath>
+#include "rlgl.h"
 
 using namespace std;
 
@@ -15,10 +17,13 @@ struct Particle {
 	Color color;
 };
 
-const int PCOUNT = 1000;		// particles to create
+const int PCOUNT = 100000;		// particles to create
 const int VRANGE = 2;	// range for random velocities
+const int TARGET_FPS = 144;	// target frames per second
+const float REFERENCE_FPS = 60.0f;  // base des réglages de vitesse
 int WINDOW_WIDTH = 0;
 int WINDOW_HEIGHT = 0;
+int MOUSE_INFLUENCE_RADIUS = 500;	// radius of mouse influence
 // window height
 vector<Particle> particles;			// vector to hold all particles
 
@@ -63,19 +68,36 @@ void initParticles() {
 
 /**
  * @brief Updates the positions of the particles, checks for collisions with the window edges. Only does logic, no drawing.
+ * @param mousePos The current position of the mouse.
+ * @param deltaTime The time elapsed since the last frame.
  */
-void UpdateParticles() {
+void UpdateParticles(Vector2 mousePos, float deltaTime) {
 	for (int i = 0; i < PCOUNT; i++) {
 		Particle& p = particles[i];
-		p.pos.x += p.vel.x;
-		p.pos.y += p.vel.y;
-		// Vérifier les collisions avec les bords
-		if (p.pos.x < 0 || p.pos.x > WINDOW_WIDTH) {
-			p.vel.x *= -1;
+
+
+		//Mouse Influence
+		Vector2 direction = Vector2Subtract(mousePos, p.pos);
+		float d2 = Vector2LengthSqr(direction);
+		if (d2 < MOUSE_INFLUENCE_RADIUS * MOUSE_INFLUENCE_RADIUS) {
+			Vector2 normalizedDirection = Vector2Normalize(direction);
+			float distance = sqrtf(d2);
+			float forceMagnitude = (MOUSE_INFLUENCE_RADIUS - distance) / MOUSE_INFLUENCE_RADIUS;
+			Vector2 force = Vector2Scale(normalizedDirection, forceMagnitude * 0.5f * deltaTime * REFERENCE_FPS); // Adjust the multiplier for desired effect
+			p.vel.x += force.x;
+			p.vel.y += force.y;
 		}
-		if (p.pos.y < 0 || p.pos.y > WINDOW_HEIGHT) {
-			p.vel.y *= -1;
-		}
+
+		// Position update and collision with window edge
+		float frames = deltaTime * REFERENCE_FPS;					// braking factor is applied to the velocity to simulate friction or air resistance
+		p.vel = Vector2Scale(p.vel, powf(0.99f, frames));	// Apply braking factor
+		p.vel = Vector2ClampValue(p.vel, 0.0f, 8.0f);		// Clamp the velocity to a maximum value
+
+		p.pos = Vector2Add(p.pos, Vector2Scale(p.vel, frames));
+		if (p.pos.x < 0) { p.pos.x = (float)WINDOW_WIDTH; }
+		if (p.pos.x > WINDOW_WIDTH) { p.pos.x = 0; }
+		if (p.pos.y < 0) { p.pos.y = (float)WINDOW_HEIGHT;}
+		if (p.pos.y > WINDOW_HEIGHT) { p.pos.y = 0; }
 	}
 }
 
@@ -88,10 +110,10 @@ void UpdateParticles() {
 void DrawParticles(RenderTexture2D trail, Texture2D glow) {
 	BeginTextureMode(trail);
 	DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Fade(BLACK, 0.1f));
-	BeginBlendMode(BLEND_ADDITIVE);
+	rlSetBlendFactors(RL_ONE, RL_ONE, RL_MAX);
+	BeginBlendMode(BLEND_CUSTOM);
 	for (const Particle& p : particles) {
-		DrawTextureV(glow, { p.pos.x - 8, p.pos.y - 8 }, Fade(p.color, 0.15f));
-		DrawCircleV(p.pos, 1.5f, Fade(p.color, 0.6f));
+		DrawTextureV(glow, { p.pos.x - 8, p.pos.y - 8 }, p.color);
 	}
 	EndBlendMode();
 	EndTextureMode();
@@ -99,6 +121,8 @@ void DrawParticles(RenderTexture2D trail, Texture2D glow) {
 	BeginDrawing();
 	ClearBackground(BLACK);
 	DrawTextureRec(trail.texture, { 0, 0, (float)WINDOW_WIDTH, -(float)WINDOW_HEIGHT }, { 0, 0 }, WHITE);
+
+	DrawFPS(10, 10); // Display FPS in the top-left corner
 	EndDrawing();
 }
 
@@ -111,15 +135,17 @@ int main() {
 
 	WINDOW_WIDTH = GetScreenWidth();
 	WINDOW_HEIGHT = GetScreenHeight();
-    SetTargetFPS(60);
+    SetTargetFPS(TARGET_FPS);
 
 	//glow texture
-	Image img = GenImageGradientRadial(16, 16, 0.0f, WHITE, BLANK);
+	Image img = GenImageGradientRadial(16, 16, 0.0f, Color{ 150, 150, 150, 255 }, BLACK);
+	ImageDrawCircle(&img, 8, 8, 2, WHITE);
+
 	Texture2D glow = LoadTextureFromImage(img);
 	UnloadImage(img);
 
 	//trail texture
-	RenderTexture2D trail = LoadRenderTexture(1280, 720);
+	RenderTexture2D trail = LoadRenderTexture(WINDOW_WIDTH, WINDOW_HEIGHT);
 	BeginTextureMode(trail);
 	ClearBackground(BLACK);
 	EndTextureMode();
@@ -128,7 +154,11 @@ int main() {
 	initParticles();
 
 	while (!WindowShouldClose()) {
-		UpdateParticles();
+
+		Vector2 mousePos = GetMousePosition();
+		float deltaTime = GetFrameTime();
+
+		UpdateParticles(mousePos, deltaTime);
 		DrawParticles(trail, glow);
 	}
 
