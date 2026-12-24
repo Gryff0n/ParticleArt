@@ -4,6 +4,8 @@
 #include <vector>
 #include <cmath>
 #include "rlgl.h"
+#include <algorithm>
+#include <execution>
 
 using namespace std;
 
@@ -19,7 +21,7 @@ struct Particle {
 
 const int PCOUNT = 100000;		// particles to create
 const int VRANGE = 2;	// range for random velocities
-const int TARGET_FPS = 144;	// target frames per second
+const int TARGET_FPS = 1000;	// target frames per second
 const float REFERENCE_FPS = 60.0f;  // base des réglages de vitesse
 int WINDOW_WIDTH = 0;
 int WINDOW_HEIGHT = 0;
@@ -72,33 +74,33 @@ void initParticles() {
  * @param deltaTime The time elapsed since the last frame.
  */
 void UpdateParticles(Vector2 mousePos, float deltaTime) {
-	for (int i = 0; i < PCOUNT; i++) {
-		Particle& p = particles[i];
 
+	const float frames = deltaTime * REFERENCE_FPS;
+	const float damping = powf(0.99f, frames);
+	const float radius = (float)MOUSE_INFLUENCE_RADIUS;
+
+	// Update particles in parallel using std::for_each with execution policy
+	for_each(execution::par, particles.begin(), particles.end(), [=](Particle& p) {
 
 		//Mouse Influence
 		Vector2 direction = Vector2Subtract(mousePos, p.pos);
 		float d2 = Vector2LengthSqr(direction);
-		if (d2 < MOUSE_INFLUENCE_RADIUS * MOUSE_INFLUENCE_RADIUS) {
-			Vector2 normalizedDirection = Vector2Normalize(direction);
-			float distance = sqrtf(d2);
-			float forceMagnitude = (MOUSE_INFLUENCE_RADIUS - distance) / MOUSE_INFLUENCE_RADIUS;
-			Vector2 force = Vector2Scale(normalizedDirection, forceMagnitude * 0.5f * deltaTime * REFERENCE_FPS); // Adjust the multiplier for desired effect
-			p.vel.x += force.x;
-			p.vel.y += force.y;
+		if (d2 < radius * radius) {
+			float strength = 1.0f - sqrtf(d2) / radius;
+			Vector2 force = Vector2Scale(Vector2Normalize(direction), strength * 0.5f * frames);
+			p.vel = Vector2Add(p.vel, force);
 		}
 
-		// Position update and collision with window edge
-		float frames = deltaTime * REFERENCE_FPS;					// braking factor is applied to the velocity to simulate friction or air resistance
-		p.vel = Vector2Scale(p.vel, powf(0.99f, frames));	// Apply braking factor
-		p.vel = Vector2ClampValue(p.vel, 0.0f, 8.0f);		// Clamp the velocity to a maximum value
-
+		// brakes and clamping velocity
+		p.vel = Vector2ClampValue(Vector2Scale(p.vel, damping), 0.0f, 8.0f);
 		p.pos = Vector2Add(p.pos, Vector2Scale(p.vel, frames));
+
+		// Wrap around the screen edges
 		if (p.pos.x < 0) { p.pos.x = (float)WINDOW_WIDTH; }
 		if (p.pos.x > WINDOW_WIDTH) { p.pos.x = 0; }
-		if (p.pos.y < 0) { p.pos.y = (float)WINDOW_HEIGHT;}
+		if (p.pos.y < 0) { p.pos.y = (float)WINDOW_HEIGHT; }
 		if (p.pos.y > WINDOW_HEIGHT) { p.pos.y = 0; }
-	}
+	});
 }
 
 /**
